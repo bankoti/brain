@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.10", "3.11"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run tests
+        run: |
+          pytest tests/ -v --tb=short
+
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Smoke test - imports
+        run: |
+          python -c "from trm_grid import TRMModel, SudokuDataset, MazeDataset, ARCLikeDataset"
+          python -c "from trm_grid.models import MLPCore, MambaCore, TernaryLinear"
+
+      - name: Smoke test - model forward pass
+        run: |
+          python -c "
+          import torch
+          from trm_grid import TRMModel
+          model = TRMModel(grid_size=9, hidden_dim=64, num_steps=3)
+          x = torch.randint(0, 10, (2, 9, 9))
+          out = model(x)
+          assert out.shape == (2, 9, 9, 10)
+          print('Model forward pass OK')
+          "
+
+      - name: Smoke test - datasets
+        run: |
+          python -c "
+          from trm_grid import SudokuDataset, MazeDataset, ARCLikeDataset
+          
+          sudoku = SudokuDataset(num_samples=5, seed=42)
+          assert len(sudoku) == 5
+          print('Sudoku dataset OK')
+          
+          maze = MazeDataset(num_samples=5, seed=42)
+          assert len(maze) == 5
+          print('Maze dataset OK')
+          
+          arc = ARCLikeDataset(num_samples=5, seed=42)
+          assert len(arc) == 5
+          print('ARC dataset OK')
+          "
+
+      - name: Smoke test - training step
+        run: |
+          python -c "
+          import torch
+          import torch.nn as nn
+          from torch.utils.data import DataLoader
+          from trm_grid import TRMModel, SudokuDataset
+          
+          model = TRMModel(grid_size=9, hidden_dim=32, num_steps=2, num_layers=2)
+          ds = SudokuDataset(num_samples=8, seed=42)
+          loader = DataLoader(ds, batch_size=4)
+          
+          optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+          criterion = nn.CrossEntropyLoss()
+          
+          inputs, targets = next(iter(loader))
+          outputs = model(inputs)
+          loss = criterion(outputs.view(-1, 10), targets.view(-1))
+          loss.backward()
+          optimizer.step()
+          
+          print(f'Training step OK, loss={loss.item():.4f}')
+          "
